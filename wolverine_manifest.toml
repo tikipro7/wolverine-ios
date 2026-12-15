@@ -1,0 +1,29 @@
+template_dir = "templates"
+
+[project]
+name = "wolverine"
+sdk_version = "0.13.1"
+game_root = "input"
+
+# Version 0.0.0.1, media 09FF5403. Every address below belongs to the executable whose hash is
+# pinned in disc-manifest.json.
+[entrypoint]
+file_path = "input/default.xex"
+out_directory_path = "generated/default"
+# C runtime setjmp/longjmp, found by their register save and restore (std r13,152(r3) /
+# ld r13,152(r7)) before the first run.
+setjmp_address = 0x82E98B20
+longjmp_address = 0x82E98800
+
+# sub_826033F8 asks Direct3D for the answer to an occlusion query again and again, without a pause,
+# until the GPU has it. The hook in game_fixes.cpp sees each result and pauses after "not ready" (1).
+[[entrypoint.midasm_hook]]
+address = 0x82603508
+name = "WolverineQueryPolled"
+registers = ["r3"]
+
+# sub_824E7150 is the rendering thread's main loop. While its command queue is empty it calls
+# Sleep(0) at this address and looks again, which keeps a whole core busy here.
+[[entrypoint.midasm_hook]]
+address = 0x824E72B0
+name = "WolverineRenderQueueEmpty"

@@ -1,0 +1,13 @@
+{
+  "title": "X-Men Origins: Wolverine",
+  "title_id": "41560816",
+  "version": "0.0.0.1",
+  "discs": {
+    "1": {
+      "media_id": "09FF5403",
+      "executables": {
+        "default.xex": "2f987f7ba3415bf9d1bc63bac3e671fd534eb33bb53878e816500c01bcd15378"
+      }
+    }
+  }
+}
