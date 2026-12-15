@@ -177,7 +177,7 @@ local/build-mac/wolverine --app.root="$PWD/local/mac-run" \
 ## Install and run
 
 1. Sign `local/build-ios/wolverine.app` with your development identity, or sideload it. The bundle ID is `org.wolverinerecomp.ios`. The bundle contains compiled game code, so keep it with your private build outputs.
-2. Copy the verified disc image to `Documents/X-Men Origins - Wolverine.iso` inside the app's container.
+2. Copy your extracted disc folder to `Documents/game` inside the app's container (so `Documents/game/default.xex` exists), or copy the verified disc image to `Documents/X-Men Origins - Wolverine.iso`. The extracted folder is preferred when both are present.
 3. Launch **Wolverine** from the home screen. The first launch builds the stored shaders behind a **Preparing shaders** screen.
 
 The game saves at checkpoints by itself. Xbox Live features are not available.

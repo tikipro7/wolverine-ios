@@ -76,9 +76,20 @@ int main(int argc, char** argv) {
     }
 
     const std::string root(path);
+    // Prefer an extracted disc in Documents/game; fall back to the ISO.
+    const std::string folder = root + "/game";
+    NSString* folder_xex =
+        [NSString stringWithUTF8String:(folder + "/default.xex").c_str()];
+    const bool has_folder =
+        [NSFileManager.defaultManager fileExistsAtPath:folder_xex];
+    const std::string game_root =
+        has_folder ? folder : root + "/X-Men Origins - Wolverine.iso";
+    NSLog(@"Wolverine game source: %@",
+          has_folder ? @"Documents/game (extracted folder)"
+                     : @"Documents/X-Men Origins - Wolverine.iso (ISO fallback)");
     std::vector<std::string> settings{
         "--app.root=" + root,
-        "--title.game_root=" + root + "/X-Men Origins - Wolverine.iso",
+        "--title.game_root=" + game_root,
         "--ui.sdl.high_pixel_density=false",
         "--apu.driver=remoteio",
         "--hid.shared_pads=true",
