@@ -63,6 +63,30 @@ void AppendGraphicsDriver(std::vector<std::string>& settings) {
   }
 }
 
+// GameSir X5 Lite in Switch mode enumerates as a Nintendo Switch Pro
+// Controller; SDL needs this mapping or the sticks and D-pad stay dead.
+// Same mapping that fixed Left 4 Dead 2. Seed it into Documents (where the
+// runtime looks for gamecontrollerdb.txt) only when the user has none, so a
+// hand-placed file is never overwritten.
+void SeedGameControllerDB(NSString* documentsPath) {
+  NSString* path = [documentsPath stringByAppendingPathComponent:@"gamecontrollerdb.txt"];
+  if ([NSFileManager.defaultManager fileExistsAtPath:path]) {
+    return;
+  }
+  NSString* mapping =
+      @"050000007e05000009200000ff870000,Nintendo Switch Pro Controller,"
+      @"a:b0,b:b1,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,"
+      @"guide:b9,leftshoulder:b4,leftstick:b6,lefttrigger:a2,leftx:a0,lefty:a1,"
+      @"misc1:b11,rightshoulder:b5,rightstick:b7,righttrigger:a5,rightx:a3,"
+      @"righty:a4,start:b10,x:b2,y:b3,\n";
+  NSError* error = nil;
+  if ([mapping writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error]) {
+    NSLog(@"Seeded gamecontrollerdb.txt (GameSir X5 Lite / Switch Pro mapping)");
+  } else {
+    NSLog(@"Could not seed gamecontrollerdb.txt: %@", error);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -75,6 +99,7 @@ int main(int argc, char** argv) {
       return 1;
     }
 
+    SeedGameControllerDB(documents.path);
     const std::string root(path);
     // Prefer an extracted disc in Documents/game; fall back to the ISO.
     const std::string folder = root + "/game";

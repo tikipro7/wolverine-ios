@@ -11,6 +11,45 @@ set(WOLVERINE_BUNDLE_IDENTIFIER "org.wolverinerecomp.ios"
 
 set(WOLVERINE_APP_ICON_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/../local/AppIcon.xcassets"
     CACHE PATH "Optional local asset catalog containing AppIcon")
+# Bundled icon: AppIcon.png.b64 holds the 1024x1024 PNG as text so it can
+# live in the code-only public repo; decode it into an asset catalog in the
+# build tree unless a local catalog was provided.
+if (NOT IS_DIRECTORY "${WOLVERINE_APP_ICON_ASSETS}/AppIcon.appiconset"
+    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/AppIcon.png.b64")
+  set(wolverine_bundled_icon "${CMAKE_CURRENT_BINARY_DIR}/AppIcon.xcassets")
+  file(MAKE_DIRECTORY "${wolverine_bundled_icon}/AppIcon.appiconset")
+  file(WRITE "${wolverine_bundled_icon}/AppIcon.appiconset/Contents.json" [=[
+{
+  "images" : [
+    {
+      "filename" : "AppIcon1024.png",
+      "idiom" : "universal",
+      "platform" : "ios",
+      "size" : "1024x1024"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
+]=])
+  execute_process(
+    COMMAND base64 -D -i "${CMAKE_CURRENT_SOURCE_DIR}/AppIcon.png.b64"
+            -o "${wolverine_bundled_icon}/AppIcon.appiconset/AppIcon1024.png"
+    RESULT_VARIABLE wolverine_icon_decode)
+  if (NOT wolverine_icon_decode EQUAL 0)
+    execute_process(
+      COMMAND base64 --decode "${CMAKE_CURRENT_SOURCE_DIR}/AppIcon.png.b64"
+      OUTPUT_FILE "${wolverine_bundled_icon}/AppIcon.appiconset/AppIcon1024.png"
+      RESULT_VARIABLE wolverine_icon_decode)
+  endif ()
+  if (wolverine_icon_decode EQUAL 0)
+    set(WOLVERINE_APP_ICON_ASSETS "${wolverine_bundled_icon}")
+  else ()
+    message(WARNING "Could not decode bundled AppIcon.png.b64; building without icon")
+  endif ()
+endif ()
 if (IS_DIRECTORY "${WOLVERINE_APP_ICON_ASSETS}/AppIcon.appiconset")
   set(wolverine_icon_info [=[
     <key>CFBundleIcons</key>

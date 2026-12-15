@@ -5,6 +5,8 @@
 #include "../renderer_options.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <iterator>
 #include <span>
 #include <string_view>
 
@@ -25,6 +27,8 @@ struct GraphicsOption {
   bool restart;
 };
 
+// Xbox 360 language ids: 1 = English, 5 = Spanish.
+constexpr Choice kLanguage[] = {{"English", "1"}, {"Español", "5"}};
 constexpr Choice kResolution[] = {{"1×", "1"}, {"2×", "2"}};
 constexpr Choice kAntialiasing[] = {{"Off", "none"}, {"FXAA", "fxaa"}};
 constexpr Choice kFrameRate[] = {{"Unlimited", "0"}, {"30 FPS", "30"}, {"60 FPS", "60"}};
@@ -35,6 +39,7 @@ constexpr Choice kCommandBatching[] = {{"Off", "true"}, {"On", "false"}};
 constexpr Choice kDisplayDensity[] = {{"Reduced", "false"}, {"Native", "true"}};
 constexpr Choice kGammaTarget[] = {{"sRGB", "false"}, {"16-bit", "true"}};
 constexpr GraphicsOption kGraphicsOptions[] = {
+    {"Language / Idioma (Next Launch)", "kernel.user_language", nullptr, kLanguage, true},
     {"Frame Rate Limit", "gpu.frame_limit", nullptr, kFrameRate, false},
     {"GPU Readback", "gpu.xenos.readback_resolve", nullptr, kReadback, false},
     {"Texture Fetch Compatibility", "gpu.xenos.allow_invalid_fetch_constants", nullptr,
@@ -52,6 +57,40 @@ NSString* SettingKey(const GraphicsOption& option) {
   return [@"ReXGlue." stringByAppendingString:[NSString stringWithUTF8String:option.setting]];
 }
 
+// Graphics presets, values aligned with kGraphicsOptions order:
+// language, frame limit, readback, texture fetch, anisotropic, command batching,
+// display output, gamma, render resolution, antialiasing.
+// nullptr leaves that option untouched.
+struct Preset {
+  const char* title;
+  const char* key;
+  const char* values[10];
+};
+constexpr Preset kPresets[] = {
+    {"Potato", "potato", {nullptr, "30", "none", "false", "0", nullptr, "false", "false", "1", "none"}},
+    {"Balanced", "balanced", {nullptr, "30", "none", "false", "2", nullptr, "false", "false", "1", "none"}},
+    {"High", "high", {nullptr, "60", "none", "false", "3", nullptr, "true", "false", "2", "fxaa"}},
+};
+NSString* const kPresetKey = @"Graphics.Preset";
+
+void ApplyPreset(const Preset& preset, bool updateRegistry) {
+  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+  auto& registry = rex::GetSettingsRegistry();
+  for (size_t i = 0; i < std::size(kGraphicsOptions); ++i) {
+    const char* value = preset.values[i];
+    if (!value) {
+      continue;
+    }
+    const GraphicsOption& option = kGraphicsOptions[i];
+    [defaults setObject:[NSString stringWithUTF8String:value] forKey:SettingKey(option)];
+    if (updateRegistry && !option.restart) {
+      registry.SetText(option.setting, value);
+    }
+  }
+  [defaults setObject:[NSString stringWithUTF8String:preset.key] forKey:kPresetKey];
+  [defaults setBool:YES forKey:background_shaders::kKey];
+}
+
 const Choice* SavedChoice(const GraphicsOption& option) {
   NSString* stored = [NSUserDefaults.standardUserDefaults stringForKey:SettingKey(option)];
   if (!stored) {
@@ -65,6 +104,29 @@ const Choice* SavedChoice(const GraphicsOption& option) {
 }  // namespace
 
 void AppendGraphicsPreferences(std::vector<std::string>& arguments) {
+  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+  // Profile display name for the runtime patch (0018-profile-name.patch);
+  // read when the guest profile is created, so it applies next launch.
+  NSString* profileName = [defaults stringForKey:@"Profile.Name"];
+  if (profileName.length) {
+    setenv("REX_PROFILE_NAME", profileName.UTF8String, 1);
+  }
+  if (![defaults stringForKey:kPresetKey]) {
+    bool anySaved = false;
+    for (const GraphicsOption& option : kGraphicsOptions) {
+      anySaved = anySaved || SavedChoice(option) != nullptr;
+    }
+    if (anySaved) {
+      // Existing install with hand-picked settings: leave them alone.
+      [defaults setObject:@"custom" forKey:kPresetKey];
+    } else {
+      // Fresh install (new bundle, LiveContainer variant): start capped at
+      // 30 FPS instead of the registry defaults, which run uncapped and hot.
+      // Low-memory phones get Potato, everything else Balanced.
+      const bool lowMemory = NSProcessInfo.processInfo.physicalMemory <= 5ULL * 1024 * 1024 * 1024;
+      ApplyPreset(kPresets[lowMemory ? 0 : 1], false);
+    }
+  }
   for (const GraphicsOption& option : kGraphicsOptions) {
     if (const Choice* choice = SavedChoice(option)) {
       arguments.emplace_back(std::string("--") + option.setting + "=" + choice->value);
@@ -92,7 +154,8 @@ void AddSettingRow(UIStackView* rows, NSString* title, UIControl* control) {
   control.accessibilityLabel = title;
 }
 
-UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_view selected) {
+UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_view selected,
+                                     void (^onManualChange)(void)) {
   NSMutableArray<NSString*>* labels = [NSMutableArray array];
   NSInteger selection = UISegmentedControlNoSegment;
   for (const Choice& choice : option.choices) {
@@ -114,6 +177,9 @@ UISegmentedControl* GraphicsControl(const GraphicsOption& option, std::string_vi
     if (option.restart || registry.SetText(option.setting, choice.value)) {
       [NSUserDefaults.standardUserDefaults setObject:[NSString stringWithUTF8String:choice.value]
                                              forKey:SettingKey(option)];
+      if (onManualChange) {
+        onManualChange();
+      }
       return;
     }
     const auto setting = registry.Find(option.setting);
@@ -192,18 +258,104 @@ UIView* CreateGameSettingsPanel(BOOL showHUD, void (^setHUDVisible)(BOOL), void 
   ]];
 
   auto& registry = rex::GetSettingsRegistry();
-  for (const GraphicsOption& option : kGraphicsOptions) {
+
+  NSMutableArray* optionControls = [NSMutableArray array];
+  for (size_t i = 0; i < std::size(kGraphicsOptions); ++i) {
+    [optionControls addObject:NSNull.null];
+  }
+  __block UISegmentedControl* presetControl = nil;
+  __block UISwitch* backgroundToggle = nil;
+
+  NSMutableArray<NSString*>* presetLabels = [NSMutableArray array];
+  for (const Preset& preset : kPresets) {
+    [presetLabels addObject:[NSString stringWithUTF8String:preset.title]];
+  }
+  presetControl = [[UISegmentedControl alloc] initWithItems:presetLabels];
+  NSString* activePreset = [NSUserDefaults.standardUserDefaults stringForKey:kPresetKey];
+  presetControl.selectedSegmentIndex = UISegmentedControlNoSegment;
+  for (size_t i = 0; i < std::size(kPresets); ++i) {
+    if ([activePreset isEqualToString:[NSString stringWithUTF8String:kPresets[i].key]]) {
+      presetControl.selectedSegmentIndex = static_cast<NSInteger>(i);
+    }
+  }
+  [presetControl addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    const auto index = ((UISegmentedControl*)action.sender).selectedSegmentIndex;
+    if (index < 0 || static_cast<size_t>(index) >= std::size(kPresets)) {
+      return;
+    }
+    const Preset& preset = kPresets[index];
+    ApplyPreset(preset, true);
+    for (size_t i = 0; i < std::size(kGraphicsOptions); ++i) {
+      if (!preset.values[i] || optionControls[i] == NSNull.null) {
+        continue;
+      }
+      UISegmentedControl* control = optionControls[i];
+      const GraphicsOption& option = kGraphicsOptions[i];
+      for (size_t c = 0; c < option.choices.size(); ++c) {
+        if (std::string_view(option.choices[c].value) == std::string_view(preset.values[i])) {
+          control.selectedSegmentIndex = static_cast<NSInteger>(c);
+        }
+      }
+    }
+    backgroundToggle.on = YES;
+  }] forControlEvents:UIControlEventValueChanged];
+  AddSettingRow(rows, @"Graphics Preset", presetControl);
+  UILabel* presetHelp = [UILabel new];
+  presetHelp.text = @"Potato for low-end phones, Balanced recommended, High for strong phones. "
+                    @"Resolution, antialiasing and display output apply after reopening the game. "
+                    @"Changing any option below switches to a custom setup.";
+  presetHelp.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+  presetHelp.textColor = UIColor.secondaryLabelColor;
+  presetHelp.numberOfLines = 0;
+  [rows addArrangedSubview:presetHelp];
+
+  UITextField* profileField = [UITextField new];
+  profileField.text = [NSUserDefaults.standardUserDefaults stringForKey:@"Profile.Name"];
+  profileField.placeholder = @"User";
+  profileField.textAlignment = NSTextAlignmentRight;
+  profileField.autocorrectionType = UITextAutocorrectionTypeNo;
+  profileField.returnKeyType = UIReturnKeyDone;
+  [profileField.widthAnchor constraintEqualToConstant:150].active = YES;
+  void (^saveProfileName)(void) = ^{
+    NSString* name = [profileField.text
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (name.length > 16) {
+      name = [name substringToIndex:16];
+      profileField.text = name;
+    }
+    if (name.length) {
+      [NSUserDefaults.standardUserDefaults setObject:name forKey:@"Profile.Name"];
+    } else {
+      [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Profile.Name"];
+    }
+  };
+  [profileField addAction:[UIAction actionWithHandler:^(UIAction*) { saveProfileName(); }]
+         forControlEvents:UIControlEventEditingDidEnd];
+  [profileField addAction:[UIAction actionWithHandler:^(UIAction* action) {
+    saveProfileName();
+    [(UITextField*)action.sender resignFirstResponder];
+  }] forControlEvents:UIControlEventPrimaryActionTriggered];
+  AddSettingRow(rows, @"Profile Name (Next Launch)", profileField);
+
+  void (^markCustom)(void) = ^{
+    [NSUserDefaults.standardUserDefaults setObject:@"custom" forKey:kPresetKey];
+    presetControl.selectedSegmentIndex = UISegmentedControlNoSegment;
+  };
+  for (size_t i = 0; i < std::size(kGraphicsOptions); ++i) {
+    const GraphicsOption& option = kGraphicsOptions[i];
     const auto setting = registry.Find(option.setting);
     if (!setting) {
       continue;
     }
     const Choice* saved = option.restart ? SavedChoice(option) : nullptr;
     const std::string selected = saved ? saved->value : (*setting)->GetText();
-    AddSettingRow(rows, [NSString stringWithUTF8String:option.title], GraphicsControl(option, selected));
+    UISegmentedControl* control = GraphicsControl(option, selected, markCustom);
+    optionControls[i] = control;
+    AddSettingRow(rows, [NSString stringWithUTF8String:option.title], control);
   }
 
-  AddSettingRow(rows, @"Background shader compilation",
-                background_shaders::Control(wolverine::kBackgroundByDefault));
+  backgroundToggle = background_shaders::Control(wolverine::kBackgroundByDefault);
+  AddSettingRow(rows, @"Background shader compilation", backgroundToggle);
   [rows addArrangedSubview:background_shaders::Help()];
 
   UISwitch* hud = [UISwitch new];

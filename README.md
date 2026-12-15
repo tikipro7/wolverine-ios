@@ -182,7 +182,9 @@ local/build-mac/wolverine --app.root="$PWD/local/mac-run" \
 
 The game saves at checkpoints by itself. Xbox Live features are not available.
 
-**Icon.** To use your own icon, place an asset catalog with an `AppIcon.appiconset` at `local/AppIcon.xcassets` before configuring, or pass `-DWOLVERINE_APP_ICON_ASSETS=/path/to/AppIcon.xcassets`.
+**Icon.** The app ships with a bundled icon (`ios-app/AppIcon.png.b64`, a 1024×1024 PNG stored as text and decoded into an asset catalog at configure time). To use your own instead, place an asset catalog with an `AppIcon.appiconset` at `local/AppIcon.xcassets` before configuring, or pass `-DWOLVERINE_APP_ICON_ASSETS=/path/to/AppIcon.xcassets`.
+
+**Settings.** The settings panel matches the Left 4 Dead 2 port: Language / Idioma (English / Español, next launch), Profile Name (16 characters, next launch), and Graphics Presets (Potato / Balanced / High; fresh installs start on Balanced, or Potato on devices with 5 GB of RAM or less, and existing settings are never overwritten). Changing any graphics option by hand switches the preset to custom. A GameSir X5 Lite in Switch mode works out of the box: the app seeds its SDL mapping as `Documents/gamecontrollerdb.txt` on first launch if none is there.
 
 **Memory.** The [entitlements file](ios-app/App.entitlements) requests the [Increased Memory Limit](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.kernel.increased-memory-limit) entitlement. The test builds were signed with a wildcard development profile that does not grant it, and the game ran without it.
 
